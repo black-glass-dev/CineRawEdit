@@ -4,6 +4,7 @@ on:
   pull_request:
     branches: ["main"]
   push:
+    branches: ["arena/**"]
     tags: ["v*"]
 permissions:
   contents: write
