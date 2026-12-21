@@ -36,6 +36,11 @@ private val Ink = Color(0xFF080A0D)
 private val Panel = Color(0xFF12161B)
 private val Accent = Color(0xFFB7F36B)
 private enum class Tool(val title: String) { LIGHT("LIGHT"), TONE("TONE"), COLOR("COLOR"), CROP("CROP"), DETAIL("DETAIL") }
+private data class EditSnapshot(
+    val exposure: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f,
+    val warmth: Float = 0f, val highlights: Float = 0f, val shadows: Float = 0f,
+    val tint: Float = 0f, val cropRatio: Float = 0f, val rotation: Int = 0
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { CineRawEditor() } }
@@ -61,6 +66,30 @@ private fun CineRawEditor() {
     var busy by remember { mutableStateOf(false) }
     var loadGeneration by remember { mutableIntStateOf(0) }
     var showOriginal by remember { mutableStateOf(false) }
+    var undoStack by remember { mutableStateOf(emptyList<EditSnapshot>()) }
+    var redoStack by remember { mutableStateOf(emptyList<EditSnapshot>()) }
+    val currentEdit = EditSnapshot(exposure, contrast, saturation, warmth, highlights, shadows, tint, cropRatio, rotation)
+    fun checkpoint() {
+        if (undoStack.lastOrNull() != currentEdit) undoStack = (undoStack + currentEdit).takeLast(60)
+        redoStack = emptyList()
+    }
+    fun restoreEdit(edit: EditSnapshot) {
+        exposure = edit.exposure; contrast = edit.contrast; saturation = edit.saturation
+        warmth = edit.warmth; highlights = edit.highlights; shadows = edit.shadows
+        tint = edit.tint; cropRatio = edit.cropRatio; rotation = edit.rotation
+    }
+    fun undoEdit() {
+        val target = undoStack.lastOrNull() ?: return
+        redoStack = (redoStack + currentEdit).takeLast(60)
+        undoStack = undoStack.dropLast(1)
+        restoreEdit(target)
+    }
+    fun redoEdit() {
+        val target = redoStack.lastOrNull() ?: return
+        undoStack = (undoStack + currentEdit).takeLast(60)
+        redoStack = redoStack.dropLast(1)
+        restoreEdit(target)
+    }
 
     val openImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -105,19 +134,25 @@ private fun CineRawEditor() {
                 decoded?.recycle()
                 exposure = 0f; contrast = 0f; saturation = 0f; warmth = 0f
                 highlights = 0f; shadows = 0f; tint = 0f; cropRatio = 0f; rotation = 0
+                undoStack = emptyList(); redoStack = emptyList()
                 busy = false
             }
         }
     }
-    val writeExport: (Uri?, Boolean) -> Unit = { uri, png ->
+    val writeExport: (Uri?, String) -> Unit = { uri, kind ->
         val image = preview
         if (uri != null && image != null) {
             busy = true
             scope.launch {
                 val result = withContext(Dispatchers.IO) { runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        val format = if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-                        check(image.compress(format, 96, stream)) { "Image encoding failed" }
+                        val format = when (kind) {
+                            "png" -> Bitmap.CompressFormat.PNG
+                            "webp" -> Bitmap.CompressFormat.WEBP
+                            else -> Bitmap.CompressFormat.JPEG
+                        }
+                        val quality = if (kind == "png") 100 else 95
+                        check(image.compress(format, quality, stream)) { "Image encoding failed" }
                     } ?: throw IllegalStateException("Could not open output file")
                 } }
                 if (result.isFailure) error = result.exceptionOrNull()?.message ?: "Export failed"
@@ -125,8 +160,9 @@ private fun CineRawEditor() {
             }
         }
     }
-    val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri -> writeExport(uri, false) }
-    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri -> writeExport(uri, true) }
+    val saveJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri -> writeExport(uri, "jpeg") }
+    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri -> writeExport(uri, "png") }
+    val saveWebp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/webp")) { uri -> writeExport(uri, "webp") }
 
     LaunchedEffect(source, exposure, contrast, saturation, warmth, highlights, shadows, tint, cropRatio, rotation) {
         val original = source ?: run { preview = null; return@LaunchedEffect }
@@ -180,6 +216,8 @@ private fun CineRawEditor() {
             }
             if (error != null) Text(error!!, color = Color(0xFFFF9E80), fontSize = 12.sp, modifier = Modifier.padding(vertical = 5.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { undoEdit() }, enabled = undoStack.isNotEmpty()) { Text("UNDO", color = if (undoStack.isNotEmpty()) Accent else Color.DarkGray, fontSize = 10.sp) }
+                TextButton(onClick = { redoEdit() }, enabled = redoStack.isNotEmpty()) { Text("REDO", color = if (redoStack.isNotEmpty()) Accent else Color.DarkGray, fontSize = 10.sp) }
                 Tool.values().forEach { tool ->
                     TextButton(onClick = { selectedTool = tool }) {
                         Text(tool.title, color = if (selectedTool == tool) Accent else Color(0xFF78818B), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -188,29 +226,32 @@ private fun CineRawEditor() {
                 TextButton(onClick = { savePng.launch("CineRawEdit.png") }, enabled = preview != null && !busy) {
                     Text("PNG", color = Color(0xFF78818B), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
+                TextButton(onClick = { saveWebp.launch("CineRawEdit.webp") }, enabled = preview != null && !busy) {
+                    Text("WEBP", color = Color(0xFF78818B), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
             when (selectedTool) {
                 Tool.LIGHT -> {
-                    EditSlider("EXPOSURE", exposure, -5f..5f, "%.2f EV".format(exposure), { exposure = it }, source != null)
-                    EditSlider("CONTRAST", contrast, -1f..1f, "%+.0f".format(contrast * 100), { contrast = it }, source != null)
+                    EditSlider("EXPOSURE", exposure, -5f..5f, "%.2f EV".format(exposure), { checkpoint(); exposure = it }, source != null)
+                    EditSlider("CONTRAST", contrast, -1f..1f, "%+.0f".format(contrast * 100), { checkpoint(); contrast = it }, source != null)
                 }
                 Tool.TONE -> {
-                    EditSlider("HIGHLIGHTS", highlights, -1f..1f, "%+.0f".format(highlights * 100), { highlights = it }, source != null)
-                    EditSlider("SHADOWS", shadows, -1f..1f, "%+.0f".format(shadows * 100), { shadows = it }, source != null)
+                    EditSlider("HIGHLIGHTS", highlights, -1f..1f, "%+.0f".format(highlights * 100), { checkpoint(); highlights = it }, source != null)
+                    EditSlider("SHADOWS", shadows, -1f..1f, "%+.0f".format(shadows * 100), { checkpoint(); shadows = it }, source != null)
                 }
                 Tool.COLOR -> {
-                    EditSlider("SATURATION", saturation, -1f..1f, "%+.0f".format(saturation * 100), { saturation = it }, source != null)
-                    EditSlider("TEMPERATURE", warmth, -1f..1f, "%+.0f".format(warmth * 100), { warmth = it }, source != null)
-                    EditSlider("TINT", tint, -1f..1f, "%+.0f".format(tint * 100), { tint = it }, source != null)
+                    EditSlider("SATURATION", saturation, -1f..1f, "%+.0f".format(saturation * 100), { checkpoint(); saturation = it }, source != null)
+                    EditSlider("TEMPERATURE", warmth, -1f..1f, "%+.0f".format(warmth * 100), { checkpoint(); warmth = it }, source != null)
+                    EditSlider("TINT", tint, -1f..1f, "%+.0f".format(tint * 100), { checkpoint(); tint = it }, source != null)
                 }
                 Tool.CROP -> {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("CROP / ROTATE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                        TextButton(onClick = { rotation = (rotation + 90) % 360 }, enabled = source != null) { Text("ROTATE 90°", color = Accent, fontSize = 10.sp) }
+                        TextButton(onClick = { checkpoint(); rotation = (rotation + 90) % 360 }, enabled = source != null) { Text("ROTATE 90°", color = Accent, fontSize = 10.sp) }
                     }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf("FREE" to 0f, "1:1" to 1f, "4:5" to 0.8f, "3:2" to 1.5f, "16:9" to (16f/9f)).forEach { (label, ratio) ->
-                            FilterChip(selected = cropRatio == ratio, onClick = { cropRatio = ratio }, label = { Text(label) }, enabled = source != null)
+                            FilterChip(selected = cropRatio == ratio, onClick = { if (cropRatio != ratio) { checkpoint(); cropRatio = ratio } }, label = { Text(label) }, enabled = source != null)
                         }
                     }
                 }
@@ -218,7 +259,7 @@ private fun CineRawEditor() {
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Raster edit preview · up to 4096 px", color = Color(0xFF68717A), fontSize = 10.sp)
-                TextButton(onClick = { exposure = 0f; contrast = 0f; saturation = 0f; warmth = 0f; highlights = 0f; shadows = 0f; tint = 0f; cropRatio = 0f }, enabled = source != null) { Text("RESET", color = Accent, fontSize = 10.sp) }
+                TextButton(onClick = { checkpoint(); restoreEdit(EditSnapshot()) }, enabled = source != null) { Text("RESET", color = Accent, fontSize = 10.sp) }
             }
         }
     }

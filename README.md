@@ -15,8 +15,8 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for the technical research, staged delive
 - Android app skeleton (min API 26), Kotlin + Compose editor surface, system document picker.
 - C++20 NDK shared library with native RGBA raster processing for exposure, contrast, highlights, shadows, saturation, temperature and tint.
 - Pinned LibRaw 0.22.3 is fetched by CMake; compatible camera RAW files are decoded to a display preview, with RAW SDK licenses bundled in app assets.
-- Center crop presets (free, 1:1, 4:5, 3:2, 16:9), 90-degree rotation, before/after, reset and JPEG/PNG export are wired for decoded raster images.
+- Center crop presets (free, 1:1, 4:5, 3:2, 16:9), 90-degree rotation, before/after, reset and JPEG/PNG/WebP export are wired for decoded raster images.
 - Raster preview is capped at 4096 pixels on its longest side to limit memory. Export currently writes that rendered preview size, not full-resolution RAW.
 - GitHub Actions APK build/release workflow.
 
-LibRaw-backed RAW display-preview decoding, raster adjustments, center crop/rotation, and preview-sized JPEG/PNG writing are implemented. RAW decoding currently renders through LibRaw's 8-bit sRGB processing path; 16-bit/float export, DNG writing, full metadata/profile preservation, local masks, and durable edit-history/project persistence remain future work. The app does not silently claim full-resolution export.
+LibRaw-backed RAW display-preview decoding, raster adjustments, center crop/rotation, and preview-sized JPEG/PNG/WebP writing are implemented. RAW decoding currently renders through LibRaw's 8-bit sRGB processing path; 16-bit/float export, DNG writing, full metadata/profile preservation, local masks, and durable edit-history/project persistence remain future work. The app does not silently claim full-resolution export.
