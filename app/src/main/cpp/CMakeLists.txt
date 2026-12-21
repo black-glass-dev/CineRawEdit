@@ -5,8 +5,7 @@ include(FetchContent)
 # Pin LibRaw and verify the source archive, so Android builds are repeatable.
 FetchContent_Declare(libraw
     URL https://github.com/LibRaw/LibRaw/archive/refs/tags/0.22.3.tar.gz
-    URL_HASH SHA256=7edf96c5b70cff88980a02ab0fc8af125cb6a4a377985573c654439d9d02355c
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    URL_HASH SHA256=7edf96c5b70cff88980a02ab0fc8af125cb6a4a377985573c654439d9d02355c)
 FetchContent_GetProperties(libraw)
 if(NOT libraw_POPULATED)
     FetchContent_Populate(libraw)

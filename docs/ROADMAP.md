@@ -37,8 +37,9 @@ A mobile, non-destructive photo editor focused on camera RAW, especially DNG, wi
 - Next: downsample safely on legacy Android paths, show image metadata and dimensions, move preview generation to cancellable/coalesced render jobs, establish native image buffer ownership, and validate source/export fidelity.
 
 ### Stage 1b — RAW ingest and robust preview
-- Add metadata, orientation verification, safe legacy-path downsampling, malformed-input reporting, cancellation and SAF permission recovery.
-- Add RAW capability probe and embedded-preview fallback. Integrate chosen open-source RAW decoder only after license and ABI build validation. Show source dimensions, bit depth, camera and unsupported warnings.
+- **Implemented initial decoder integration:** LibRaw 0.22.3 is pinned and fetched by CMake; Android invokes it on the bounded file buffer for RAW input after platform raster decoding fails. The first output is a half-size 8-bit sRGB preview capped at 4096 px. LibRaw LGPL-2.1/CDDL notices are bundled under app assets/licenses.
+- This path is a display preview, not the archival linear sensor data path. LibRaw optional Adobe DNG SDK is not included, so some compressed/modern DNG variants are not supported. Need add a user-visible import mode/capability report, camera metadata, orientation and malformed-file fixtures, and compare against camera reference renderers.
+- Remaining: add metadata, cancellation while decoding, persist SAF permissions and confirm previews for diverse RAW/DNG fixtures.
 
 ### Stage 2 — core color pipeline
 - Establish float scene-linear values, camera white balance, demosaic quality modes, highlight handling and color transform; exposure, contrast, highlights/shadows, whites/blacks, temperature/tint, saturation/vibrance, tone curve and histogram.
