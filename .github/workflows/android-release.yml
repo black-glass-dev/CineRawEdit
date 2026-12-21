@@ -24,7 +24,15 @@ jobs:
       - name: Install NDK and CMake
         run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon assembleDebug 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '(^e: |error:|fatal error:|CMake Error|FAILED|What went wrong:|Execution failed for task|Could not resolve)' build.log | tail -40 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
       - name: Stage APK
         id: stage
         run: |
@@ -32,7 +40,7 @@ jobs:
           SAFE_REF="${GITHUB_REF_NAME//\//-}"
           cp app/build/outputs/apk/debug/app-debug.apk "release/CineRawEdit-${SAFE_REF}.apk"
           echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CineRawEdit-${{ steps.stage.outputs.safe_ref }}
           path: release/*.apk
