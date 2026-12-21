@@ -1,11 +1,22 @@
 #include <jni.h>
 #include <android/bitmap.h>
+#include <libraw/libraw.h>
+#include <libraw/libraw_types.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace {
 inline uint8_t clamp8(float x) { return static_cast<uint8_t>(std::clamp(x, 0.0f, 255.0f) + 0.5f); }
+
+jobject makeBitmap(JNIEnv* env, int width, int height) {
+    jclass configClass = env->FindClass("android/graphics/Bitmap$Config");
+    jfieldID argbField = env->GetStaticFieldID(configClass, "ARGB_8888", "Landroid/graphics/Bitmap$Config;");
+    jobject config = env->GetStaticObjectField(configClass, argbField);
+    jclass bitmapClass = env->FindClass("android/graphics/Bitmap");
+    jmethodID factory = env->GetStaticMethodID(bitmapClass, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
+    return env->CallStaticObjectMethod(bitmapClass, factory, width, height, config);
+}
 }
 
 // Fast 8-bit raster preview/export transform. RAW development must later feed a
@@ -53,6 +64,70 @@ Java_dev_cinerawedit_NativeImageEngine_processBitmap(JNIEnv* env, jobject, jobje
     }
     AndroidBitmap_unlockPixels(env, bitmap);
     return JNI_TRUE;
+}
+
+// Decode camera RAW (including supported DNG mosaics) into an 8-bit display preview.
+// LibRaw's output is deliberately treated as a preview; this is not a scene-linear
+// archival decode or a DNG writer. Input is capped to bound untrusted file memory use.
+extern "C" JNIEXPORT jobject JNICALL
+Java_dev_cinerawedit_NativeImageEngine_decodeRaw(JNIEnv* env, jobject, jbyteArray input, jint maxEdge) {
+    if (!input) return nullptr;
+    const jsize length = env->GetArrayLength(input);
+    if (length <= 0 || length > 512 * 1024 * 1024) return nullptr;
+    jbyte* bytes = env->GetByteArrayElements(input, nullptr);
+    if (!bytes) return nullptr;
+    LibRaw processor;
+    processor.imgdata.params.output_bps = 8;
+    processor.imgdata.params.output_color = 1; // sRGB display preview
+    processor.imgdata.params.use_camera_wb = 1;
+    processor.imgdata.params.no_auto_bright = 1;
+    processor.imgdata.params.half_size = 1;
+    processor.imgdata.params.user_flip = 0;
+    int status = processor.open_buffer(bytes, static_cast<size_t>(length));
+    if (status == LIBRAW_SUCCESS) status = processor.unpack();
+    if (status == LIBRAW_SUCCESS) status = processor.dcraw_process();
+    int memoryError = 0;
+    libraw_processed_image_t* image = status == LIBRAW_SUCCESS ? processor.dcraw_make_mem_image(&memoryError) : nullptr;
+    env->ReleaseByteArrayElements(input, bytes, JNI_ABORT);
+    if (!image || memoryError != LIBRAW_SUCCESS || image->type != LIBRAW_IMAGE_BITMAP ||
+        image->colors < 3 || image->width == 0 || image->height == 0) {
+        if (image) LibRaw::dcraw_clear_mem(image);
+        return nullptr;
+    }
+    const int edgeLimit = std::clamp(maxEdge, 256, 8192);
+    const float scale = std::min(1.0f, static_cast<float>(edgeLimit) /
+        static_cast<float>(std::max(image->width, image->height)));
+    const int width = std::max(1, static_cast<int>(image->width * scale));
+    const int height = std::max(1, static_cast<int>(image->height * scale));
+    jobject bitmap = makeBitmap(env, width, height);
+    if (!bitmap || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        LibRaw::dcraw_clear_mem(image);
+        return nullptr;
+    }
+    AndroidBitmapInfo info{};
+    void* pixels = nullptr;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        LibRaw::dcraw_clear_mem(image);
+        return nullptr;
+    }
+    const auto* src = image->data;
+    auto* dst = static_cast<uint8_t*>(pixels);
+    const size_t channels = static_cast<size_t>(image->colors);
+    for (int y = 0; y < height; ++y) {
+        const uint32_t sy = std::min<uint32_t>(image->height - 1, static_cast<uint32_t>(y / scale));
+        auto* row = dst + static_cast<size_t>(y) * info.stride;
+        for (int x = 0; x < width; ++x) {
+            const uint32_t sx = std::min<uint32_t>(image->width - 1, static_cast<uint32_t>(x / scale));
+            const size_t offset = (static_cast<size_t>(sy) * image->width + sx) * channels;
+            auto* pixel = row + static_cast<size_t>(x) * 4u;
+            pixel[0] = src[offset]; pixel[1] = src[offset + 1]; pixel[2] = src[offset + 2]; pixel[3] = 255;
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    LibRaw::dcraw_clear_mem(image);
+    return bitmap;
 }
 
 extern "C" JNIEXPORT jfloat JNICALL

@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        externalNativeBuild { cmake { cppFlags += listOf("-std=c++20", "-O3", "-fno-exceptions", "-fno-rtti"); arguments += "-DANDROID_STL=c++_shared" } }
+        externalNativeBuild { cmake { cppFlags += listOf("-std=c++20", "-O3"); arguments += "-DANDROID_STL=c++_shared" } }
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     buildTypes { release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }

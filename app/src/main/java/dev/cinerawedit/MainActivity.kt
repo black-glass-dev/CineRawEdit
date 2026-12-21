@@ -70,13 +70,12 @@ private fun CineRawEditor() {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val request = ++loadGeneration
             scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
+                val rasterAttempt = withContext(Dispatchers.IO) {
                     runCatching {
                         if (Build.VERSION.SDK_INT >= 28) {
                             val src = ImageDecoder.createSource(context.contentResolver, uri)
                             ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                                // Keep the interactive raster preview bounded on mobile devices.
                                 val longest = maxOf(info.size.width, info.size.height)
                                 if (longest > 4096) decoder.setTargetSize(info.size.width * 4096 / longest, info.size.height * 4096 / longest)
                             }
@@ -88,10 +87,20 @@ private fun CineRawEditor() {
                             val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
                             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
                         }
+                    }
+                }
+                var decoded: Bitmap? = rasterAttempt.getOrNull()
+                if (decoded == null) {
+                    decoded = runCatching {
+                        val rawBytes = withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(uri)?.use { readBounded(it, 256 * 1024 * 1024) }
+                                ?: throw IllegalStateException("Could not read the selected file")
+                        }
+                        withContext(Dispatchers.Default) { NativeImageEngine.decodeRaw(rawBytes, 4096) }
                     }.getOrNull()
                 }
                 if (request != loadGeneration) { decoded?.recycle(); return@launch }
-                if (decoded == null) error = "Could not decode this image. Camera RAW/DNG decoding is not integrated yet."
+                if (decoded == null) error = "Unsupported or invalid image. RAW/DNG support depends on decoder coverage; compressed DNG variants may be unsupported."
                 source = decoded?.copy(Bitmap.Config.ARGB_8888, false)
                 decoded?.recycle()
                 exposure = 0f; contrast = 0f; saturation = 0f; warmth = 0f
@@ -215,6 +224,20 @@ private fun CineRawEditor() {
     }
 }
 
+private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    val output = java.io.ByteArrayOutputStream(64 * 1024)
+    val buffer = ByteArray(64 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        require(total <= maxBytes) { "Image exceeds the 256 MiB import limit" }
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
 @Composable
 private fun EditSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String, onChange: (Float) -> Unit, enabled: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -226,6 +249,7 @@ private fun EditSlider(label: String, value: Float, range: ClosedFloatingPointRa
 
 object NativeImageEngine {
     init { System.loadLibrary("cinerawedit") }
+    external fun decodeRaw(encoded: ByteArray, maxEdge: Int): Bitmap?
     external fun processBitmap(bitmap: Bitmap, exposure: Float, contrast: Float, saturation: Float, warmth: Float, highlights: Float, shadows: Float, tint: Float): Boolean
     external fun applyExposure(value: Float, ev: Float): Float
     external fun version(): Int
