@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(cinerawedit LANGUAGES CXX)
+add_library(cinerawedit SHARED native-lib.cpp)
+find_library(log-lib log)
+find_library(jnigraphics-lib jnigraphics)
+target_link_libraries(cinerawedit ${log-lib} ${jnigraphics-lib})
+target_compile_options(cinerawedit PRIVATE -O3 -Wall -Wextra -Wpedantic -ffast-math)

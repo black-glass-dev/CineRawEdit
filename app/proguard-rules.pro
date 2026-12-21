@@ -1,0 +1,1 @@
+-keepclasseswithmembers class * { native <methods>; }
